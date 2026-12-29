@@ -513,6 +513,127 @@ async function portsPage() {
 		})) : h('p', {}, 'No ports are open.'));
 }
 
+// ---- remote access
+
+const ADMIN = 'https://login.tailscale.com/admin/machines';
+const EXIT = '0.0.0.0/0';
+
+async function tailscale(...params) {
+	const r = await call('file', 'exec', { command: '/usr/sbin/tailscale', params });
+	return { ...r, json: () => JSON.parse(r.stdout) };
+}
+async function tailscaleDo(...params) {
+	const r = await tailscale(...params);
+	if (r.code) throw new Error((r.stderr || r.stdout || 'Tailscale refused that').trim());
+}
+
+function network({ address, mask }) {
+	const block = 2 ** (32 - mask);
+	const base = Math.floor(address.split('.').reduce((n, o) => n * 256 + Number(o), 0) / block) * block;
+	return [24, 16, 8, 0].map(s => Math.floor(base / 2 ** s) % 256).join('.') + '/' + mask;
+}
+
+function toggle(text, hint, on, change) {
+	const box = h('input', { type: 'checkbox', checked: on, async onchange() {
+		box.disabled = true;
+		try { await change(box.checked); } catch (e) { box.checked = !box.checked; toast(e.message); }
+		box.disabled = false;
+	} });
+	return h('label', { class: 'toggle' }, box, h('span', {}, text, h('small', {}, hint)));
+}
+
+async function remotePage() {
+	const { interface: nets } = await call('network.interface', 'dump');
+	const lan = nets.find(n => n.interface === 'lan')?.['ipv4-address']?.[0];
+	const home = lan && network(lan);
+	const viaTailscale = /^100\.|\.ts\.net$/.test(location.hostname);
+	let shown;
+
+	const intro = (title, ...kids) => main.replaceChildren(h('h1', {}, title), ...kids.filter(Boolean));
+	const signOut = () => h('button', { class: 'quiet', onclick: () => ask('Sign out of Tailscale?', 'This router leaves your Tailscale network. You’ll have to sign in and approve it again.' + (viaTailscale ? ' You’re connected through Tailscale now, so this page will stop working.' : ''), 'Sign out', async () => {
+		await tailscaleDo('logout');
+		await refresh();
+	}) }, 'Sign out');
+
+	function signedOut() {
+		const share = h('input', { type: 'checkbox', name: 'share', checked: true });
+		intro('Reach home from anywhere',
+			h('p', { class: 'soft' }, 'Sign in to Tailscale to open this router and your devices at home from your phone or laptop. No ports are opened to the internet.'),
+			form([
+				home && h('label', { class: 'toggle' }, share, h('span', {}, 'Share the home network', h('small', {}, `Devices on ${home} can be reached too, not only this router`))),
+				h('details', {}, h('summary', {}, 'Use your own sign-in server'), field('Server address', 'server', '', { type: 'url', placeholder: 'https://' }, 'Leave empty to use tailscale.com')),
+			], 'Sign in with Tailscale', async v => {
+				// up waits for the browser part, so let it give up and read the link from status.
+				const r = await tailscale('up', '--reset', '--timeout=5s', '--accept-dns=false',
+					'--advertise-routes=' + (v.share ? home : ''), ...(v.server ? ['--login-server=' + v.server] : []));
+				const { AuthURL, BackendState } = (await tailscale('status', '--json')).json();
+				if (!AuthURL && BackendState !== 'Running') throw new Error(/timeout|context/.test(r.stderr) || !r.stderr ? 'Tailscale didn’t answer. Check that the router is online.' : r.stderr.trim());
+				await refresh();
+			}));
+	}
+
+	function running({ Self: self, Peer, CurrentTailnet }, prefs) {
+		const offered = prefs.AdvertiseRoutes || [], approved = self.AllowedIPs || [];
+		const official = !prefs.ControlURL || /tailscale\.com/.test(prefs.ControlURL);
+		const console_ = official ? h('a', { href: ADMIN, target: '_blank', rel: 'noopener' }, 'Tailscale admin console') : 'your sign-in server';
+		const waiting = [offered.includes(home) && !approved.includes(home) && 'sharing the home network', offered.includes(EXIT) && !approved.includes(EXIT) && 'the exit node'].filter(Boolean);
+		const expires = self.KeyExpiry && new Date(self.KeyExpiry);
+		const ip = self.TailscaleIPs?.[0];
+		const peers = Object.values(Peer || {}).sort((a, b) => b.Online - a.Online || a.HostName.localeCompare(b.HostName));
+
+		intro('Remote access is on',
+			h('p', { class: 'soft' }, `Open this router from your other Tailscale devices at `, h('a', { href: `http://${ip}/` }, ip), CurrentTailnet?.Name ? `, signed in to ${CurrentTailnet.Name}.` : '.'),
+			!self.Online && h('p', { class: 'bad' }, 'The router can’t reach Tailscale right now.'),
+			waiting.length > 0 && h('p', { class: 'note' }, `Approve ${waiting.join(' and ')} in `, console_, ' before it works.'),
+			expires && h('p', { class: 'note' }, `This sign-in runs out on ${expires.toLocaleDateString(undefined, { dateStyle: 'long' })}. Turn off key expiry for ${self.HostName} in `, console_, ' to keep it connected.'),
+			h('div', { class: 'toggles' },
+				home && toggle('Share the home network', `Reach every device on ${home}, not only this router`, offered.includes(home), async on => {
+					await tailscaleDo('set', '--advertise-routes=' + (on ? home : ''));
+					await refresh();
+				}),
+				toggle('Use home as an exit node', 'Lets your phone or laptop send all its internet traffic through this connection', offered.includes(EXIT), async on => {
+					const open = (await uci('firewall', 'forwarding')).filter(f => f.src === 'tailscale' && f.dest === 'wan');
+					if (on && !open.length) await save([['add', { config: 'firewall', type: 'forwarding', name: 'tailscale_wan', values: { src: 'tailscale', dest: 'wan' } }]]);
+					await tailscaleDo('set', '--advertise-exit-node=' + on);
+					if (!on && open.length) await save(open.map(f => ['delete', { config: 'firewall', section: f['.name'] }]));
+					await refresh();
+				})),
+			h('div', { class: 'row' }, h('button', { class: 'plain', onclick: () => ask('Turn off remote access?', viaTailscale ? 'You’re connected through Tailscale now, so this page will stop working until someone at home turns it back on.' : 'You won’t be able to reach home until you turn it back on.', 'Turn off', async () => {
+				await tailscaleDo('down');
+				await refresh();
+			}) }, 'Turn off'), signOut()),
+			h('h2', {}, 'Your Tailscale devices'),
+			peers.length ? h('ul', { class: 'list' }, peers.map(p => h('li', {},
+				h('div', {}, h('b', {}, h('span', { class: 'dot' + (p.Online ? ' on' : '') }), p.HostName), h('small', {}, p.Online ? 'Online' : 'Offline')),
+				h('div', {}, p.TailscaleIPs?.[0] || '–'), h('div', { class: 'soft' }, p.OS || ''), h('span')))) : h('p', {}, 'None yet. Install Tailscale on your phone or laptop and sign in with the same account.'));
+	}
+
+	async function refresh() {
+		const [st, prefs] = (await Promise.all([tailscale('status', '--json'), tailscale('debug', 'prefs')])).map(r => {
+			if (!r.stdout) throw new Error('Tailscale isn’t running');
+			return r.json();
+		});
+		const state = st.BackendState;
+		// Redrawing on every poll would wipe a half-filled form.
+		const key = JSON.stringify([state, st.AuthURL, prefs.AdvertiseRoutes, st.Self?.AllowedIPs, st.Self?.Online, st.Self?.KeyExpiry, st.Self?.TailscaleIPs, Object.values(st.Peer || {}).map(p => [p.HostName, p.Online])]);
+		if (key === shown || main.querySelector('.toggles input:disabled')) return;
+		shown = key;
+		if (state === 'Running') running(st, prefs);
+		else if (state === 'Starting') intro('Connecting', h('p', { class: 'soft' }, 'Waiting for Tailscale.'));
+		else if (state === 'Stopped') intro('Remote access is off', h('p', { class: 'soft' }, 'This router is signed in to Tailscale but not connected.'), form([], 'Turn on', async () => {
+			// With any flag at all, up insists on every other setting too.
+			await tailscaleDo('up');
+			await refresh();
+		}, { extra: signOut() }));
+		else if (state === 'NeedsMachineAuth') intro('Waiting for approval', h('p', {}, 'Approve this router in the ', h('a', { href: ADMIN, target: '_blank', rel: 'noopener' }, 'Tailscale admin console'), '. This page updates by itself.'));
+		else if (/^https?:/.test(st.AuthURL)) intro('Finish signing in',
+			h('p', { class: 'soft' }, 'Open the sign-in page and approve this router. This page updates by itself.'),
+			h('div', { class: 'row' }, h('a', { class: 'button', href: st.AuthURL, target: '_blank', rel: 'noopener' }, 'Open the sign-in page')));
+		else signedOut();
+	}
+	return refresh;
+}
+
 // ---- system
 
 function passwordForm(done, extra) {
@@ -568,10 +689,11 @@ async function restart() {
 // ---- signing in and moving between pages
 
 const PAGES = {
-	'': ['Overview', overview, 2000],
+	'': ['Home', overview, 2000],
 	devices: ['Devices', devicesPage, 10000],
 	network: ['Internet', networkPage],
 	ports: ['Ports', portsPage],
+	remote: ['Remote', remotePage, 3000],
 	system: ['System', systemPage],
 };
 let run = 0;

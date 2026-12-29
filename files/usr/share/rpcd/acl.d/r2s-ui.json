@@ -5,7 +5,9 @@
 			"file": {
 				"/proc/stat": [ "read" ],
 				"/sys/class/thermal/thermal_zone0/temp": [ "read" ],
-				"/sbin/ip -4 neigh show": [ "exec" ]
+				"/sbin/ip -4 neigh show": [ "exec" ],
+				"/usr/sbin/tailscale debug prefs": [ "exec" ],
+				"/usr/sbin/tailscale status --json": [ "exec" ]
 			},
 			"ubus": {
 				"file": [ "read", "exec" ],
@@ -20,6 +22,13 @@
 			"uci": [ "dhcp", "firewall", "network", "system" ]
 		},
 		"write": {
+			"file": {
+				"/usr/sbin/tailscale down": [ "exec" ],
+				"/usr/sbin/tailscale logout": [ "exec" ],
+				"/usr/sbin/tailscale set *": [ "exec" ],
+				"/usr/sbin/tailscale up": [ "exec" ],
+				"/usr/sbin/tailscale up *": [ "exec" ]
+			},
 			"ubus": {
 				"luci": [ "setPassword" ],
 				"system": [ "reboot" ],
