@@ -1,0 +1,31 @@
+#!/bin/sh
+# PassWall 2 26.12.1 imports this provider's Trojan links with an unrelated
+# TLS name. Use a locally provisioned SPKI pin for that subscription only.
+# Keep the pin on the subscription because a refresh replaces node sections.
+file=/usr/lib/lua/luci/passwall2/util_sing-box.lua
+[ -f "$file" ] || exit 0
+grep -qF 'sub.r2s_spki' "$file" && exit 0
+
+lua - "$file" <<'LUA'
+local fs = require "nixio.fs"
+local file = arg[1]
+local source = assert(fs.readfile(file))
+local anchor = "\n\t\tlocal mux = nil"
+local pos = assert(source:find(anchor, 1, true), "Unknown PassWall 2 TLS template")
+local code = [[
+		if tls and node.protocol == "trojan" and node.add_mode == "2" and node.group then
+			api.uci_foreach_c("subscribe_list", function(sub)
+				if sub.remark == node.group and sub.r2s_spki then
+					tls.insecure = false
+					tls.certificate_public_key_sha256 = { sub.r2s_spki }
+				end
+			end)
+		end
+]]
+local updated = source:sub(1, pos) .. code .. source:sub(pos + 1)
+assert(loadstring(updated, file))
+local tmp = file .. ".r2s"
+assert(fs.writefile(tmp, updated))
+assert(fs.chmod(tmp, 644))
+assert(fs.rename(tmp, file))
+LUA

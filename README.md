@@ -30,6 +30,14 @@ Changing modes or nodes restarts PassWall 2. The dashboard checks that the proxy
 
 Bypass China manages its own `R2S` rule group (`r2s_cn` and `r2s_bypass`). Keep custom rules in a separate group. The dashboard uses `files/usr/libexec/rpcd/r2s.proxy` to list node labels and apply settings without sending proxy credentials to the browser.
 
+### Subscription certificate pins
+
+For a Trojan subscription whose TLS hostname differs from its certificate, the dashboard firmware supports a public key pin with sing-box. The pin applies to every Trojan node imported from that subscription. Only use this for a group whose servers share one verified public key.
+
+The optional `r2s_spki` field belongs to the `subscribe_list` section in `/etc/config/passwall2`. It holds the base64-encoded SHA-256 digest of the server's DER SubjectPublicKeyInfo. The firmware doesn't embed any account or provider settings. Keep the PassWall 2 configuration when upgrading or restore the subscription and its pin from your backup on a new card.
+
+Node refreshes preserve the pin. If the provider rotates keys, connections will fail until you verify the replacement key independently and update the pin. A PassWall 2 package upgrade can overwrite the sing-box integration. Reapply `files/etc/uci-defaults/93-passwall2-spki` after checking that the updated package still needs it.
+
 ## Recovering the PassWall 2 page
 
 PassWall 2 26.12.1 can show `attempt to concatenate field 'port' (a nil value)` if a SOCKS entry has no listen port. The image patches LuCI on first boot and after sysupgrade so you can open the page and edit or remove the incomplete entry. It leaves your settings intact.
