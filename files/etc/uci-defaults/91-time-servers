@@ -1,0 +1,26 @@
+#!/bin/sh
+# The R2S has no clock battery, and some proxy nodes refuse a client whose
+# clock is wrong. With PassWall 2 on, the stock time servers are looked up and
+# reached through the node, so after a power cut neither one can recover.
+# Reach a few by IP instead, on PassWall 2's direct list.
+servers='162.159.200.1 162.159.200.123 203.107.6.88'
+stock='0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org'
+list=/usr/share/passwall2/direct_ip
+
+# Runs again after every sysupgrade, so leave a changed server list alone.
+[ "$(uci -q get system.ntp.server)" = "$stock" ] || exit 0
+
+uci delete system.ntp.server
+for s in $servers $stock; do
+	uci add_list system.ntp.server="$s"
+done
+uci commit system
+
+[ -f "$list" ] || exit 0
+# The packaged list has no newline at the end.
+[ -z "$(tail -c1 "$list")" ] || echo >> "$list"
+for s in $servers; do
+	grep -qxF "$s" "$list" || echo "$s" >> "$list"
+done
+
+exit 0

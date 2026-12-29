@@ -15,7 +15,24 @@ Put the card in the R2S, connect the WAN port to the modem and a computer to the
 - The router's first address is set in `files/etc/board.d/03_lan_address`.
 - The standard OpenWrt interface stays at `/cgi-bin/luci/`.
 - PassWall 2 is under Services in the standard interface. It is off until you add a node.
+- The router sets its clock from a few time servers that skip PassWall 2, because some nodes refuse a wrong clock. They are in `files/etc/uci-defaults/91-time-servers`.
 - PassWall 2 and its cores come from their own signed package feed. The feed address and key are in `files/etc/apk`, and the router uses the same ones for updates.
+
+## Flashing a downloaded image
+
+Pick the `.img.gz` from the release in balenaEtcher and write it to the card. There is no need to unpack it.
+
+On a Mac, Etcher sometimes stops with "Error spawning the child process" and suggests the archive is corrupted. This is a startup bug in Etcher, seen in 2.1.2 and 2.1.12, and the image is fine. Retry keeps failing, so quit Etcher, open it again and enter the password when asked. It can take a few tries.
+
+You can also write the card from the Mac's terminal. Find it with `diskutil list external physical` and put its number in place of `N`. This erases the card:
+
+```sh
+diskutil unmountDisk /dev/diskN
+gzip -dc ~/Downloads/openwrt-*-sysupgrade.img.gz | sudo dd of=/dev/rdiskN ibs=64k obs=4m
+diskutil eject /dev/diskN
+```
+
+`gzip` warns about trailing garbage. That is update information for the router and can be ignored.
 
 ## Remote access
 
