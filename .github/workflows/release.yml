@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # The package mirrors drop connections now and then. Finished downloads
+      # are kept in .cache, so another try only fetches what is missing.
+      - name: Build image
+        run: make build || make build || make build
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp out/*/*-squashfs-sysupgrade.img.gz out/*/*.manifest dist/
+          cd dist
+          sha256sum -- * > sha256sums
+          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes

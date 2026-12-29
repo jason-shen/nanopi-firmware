@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs again after every sysupgrade, so leave an existing setup alone.
+uci -q get firewall.tailscale >/dev/null && exit 0
+
+uci batch <<EOF
+set network.tailscale=interface
+set network.tailscale.proto='none'
+set network.tailscale.device='tailscale0'
+
+set firewall.tailscale=zone
+set firewall.tailscale.name='tailscale'
+set firewall.tailscale.network='tailscale'
+set firewall.tailscale.input='ACCEPT'
+set firewall.tailscale.output='ACCEPT'
+set firewall.tailscale.forward='REJECT'
+
+set firewall.tailscale_lan=forwarding
+set firewall.tailscale_lan.src='tailscale'
+set firewall.tailscale_lan.dest='lan'
+
+commit network
+commit firewall
+EOF

@@ -1,0 +1,27 @@
+# Added on top of the OpenWrt defaults for the board. Prefix with - to drop one.
+luci
+curl
+htop
+nano
+
+# PassWall 2. The package only pulls in its scripts and geo data, so the proxy
+# cores and the transparent proxy modules have to be listed.
+luci-app-passwall2
+xray-core
+sing-box
+chinadns-ng
+haproxy
+shadowsocks-rust-sslocal
+shadowsocksr-libev-ssr-local
+shadowsocksr-libev-ssr-redir
+simple-obfs-client
+v2ray-plugin
+kmod-nft-socket
+kmod-nft-tproxy
+kmod-nft-nat
+# It needs nftables sets, which the small dnsmasq is built without.
+-dnsmasq
+dnsmasq-full
+
+# Remote access. Idle until someone runs tailscale up.
+tailscale

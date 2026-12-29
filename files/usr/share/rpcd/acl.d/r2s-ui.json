@@ -1,0 +1,31 @@
+{
+	"r2s-ui": {
+		"description": "Router web interface",
+		"read": {
+			"file": {
+				"/proc/stat": [ "read" ],
+				"/sys/class/thermal/thermal_zone0/temp": [ "read" ],
+				"/sbin/ip -4 neigh show": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "read", "exec" ],
+				"log": [ "read" ],
+				"luci": [ "getTimezones", "getConntrackList" ],
+				"luci-rpc": [ "getDHCPLeases", "getHostHints", "getNetworkDevices" ],
+				"network.interface": [ "dump" ],
+				"session": [ "destroy" ],
+				"system": [ "board", "info" ],
+				"uci": [ "get", "changes" ]
+			},
+			"uci": [ "dhcp", "firewall", "network", "system" ]
+		},
+		"write": {
+			"ubus": {
+				"luci": [ "setPassword" ],
+				"system": [ "reboot" ],
+				"uci": [ "add", "set", "delete", "revert", "apply", "confirm" ]
+			},
+			"uci": [ "dhcp", "firewall", "network", "system" ]
+		}
+	}
+}
