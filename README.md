@@ -11,7 +11,7 @@ make flash DISK=disk6    # erases the card, asks first
 Put the card in the R2S, connect the WAN port to the modem and a computer to the LAN port, then open http://192.168.11.1/. The first visit asks for a password.
 
 - `packages.txt` lists the packages added to the image.
-- `files/` is copied over the root filesystem. The web interface is in `files/www/ui`.
+- `files/` is copied over the root filesystem. The dashboard in `files/www/ui` is served directly at both `/` and `/ui/`.
 - The router's first address is set in `files/etc/board.d/03_lan_address`.
 - The standard OpenWrt interface stays at `/cgi-bin/luci/`.
 - The Proxy page controls PassWall 2. It starts off on a fresh installation.
@@ -20,7 +20,7 @@ Put the card in the R2S, connect the WAN port to the modem and a computer to the
 
 ## Proxy
 
-Add a node or import a subscription under **LuCI → Services → PassWall 2 → Node List** or **Node Subscribe**. Then open [Proxy](http://192.168.11.1/ui/#proxy) on the router dashboard, choose a mode and node, and click **Apply changes**.
+Add a node or import a subscription under **LuCI → Services → PassWall 2 → Node List** or **Node Subscribe**. Then open [Proxy](http://192.168.11.1/#proxy) on the router dashboard, choose a mode and node, and click **Apply changes**.
 
 - **Global Proxy** uses the selected node for internet traffic.
 - **Bypass China** connects directly to domains in `geosite:cn` and addresses in `geoip:cn`. Other destinations use the selected node.
