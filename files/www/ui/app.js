@@ -9,11 +9,11 @@ let sid = sessionStorage.sid || NOBODY;
 
 class Denied extends Error {}
 
-async function call(object, method, args = {}) {
+async function call(object, method, args = {}, timeout = 8000) {
 	const res = await fetch('/ubus', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		signal: AbortSignal.timeout(8000),
+		signal: AbortSignal.timeout(timeout),
 		body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, object, method, args] }),
 	});
 	if (!res.ok) throw new Error(`The router answered with HTTP ${res.status}`);
@@ -465,6 +465,67 @@ async function networkPage() {
 	}
 }
 
+// ---- PassWall 2
+
+async function proxyPage() {
+	const advanced = '/cgi-bin/luci/admin/services/passwall2/';
+	const title = h('h1', {}, 'Proxy');
+	const loading = h('p', { class: 'soft', role: 'status' }, 'Getting proxy settings…');
+	main.replaceChildren(title, loading);
+	const state = await call('r2s.proxy', 'status');
+	if (!loading.isConnected) return;
+	if (state.error) {
+		loading.replaceWith(h('p', { class: 'bad' }, state.error), h('a', { href: advanced }, 'Open PassWall 2'));
+		return;
+	}
+
+	const modes = [
+		['global', 'Global Proxy', 'Route internet traffic through the selected node.'],
+		['china', 'Bypass China', 'Connect directly to Chinese domains and IPs. Use the node for other destinations.'],
+		['off', 'Direct (Off)', 'Turn off the main proxy and use your internet provider directly.'],
+	];
+	const active = modes.find(([id]) => id === state.mode)?.[1] || 'Custom LuCI settings';
+	const status = state.mode === 'off' ? active : active + (state.running ? ' · Running' : ' · Not running');
+	const picker = choice('Proxy node', 'node', state.node, [
+		['', 'Choose a node'],
+		...state.nodes.map(n => [n.id, n.name + ' · ' + n.protocol]),
+	]);
+	const select = picker.querySelector('select');
+	const group = h('fieldset', { class: 'proxy-modes' }, h('legend', {}, 'Routing mode'),
+		modes.map(([id, name, hint]) => h('label', { class: 'toggle' },
+			h('input', { type: 'radio', name: 'mode', value: id, required: true, checked: state.mode === id,
+				disabled: !state.nodes.length && id !== 'off', onchange: () => showNode(id) }),
+			h('span', {}, name, h('small', {}, hint)))));
+	function showNode(mode) {
+		picker.hidden = select.disabled = mode === 'off' || !state.nodes.length;
+		select.required = !select.disabled;
+	}
+	showNode(state.mode);
+	const add = h('a', { href: advanced + 'node_list' }, 'Manage nodes in LuCI');
+	const editor = form([
+		state.mode === 'custom' && h('p', { class: 'note' }, 'A custom node is selected in LuCI. Applying a mode here replaces that selection.'),
+		group, picker,
+		!state.nodes.length && h('p', { class: 'note' }, 'Add a node or import a subscription in LuCI to enable the proxy.'),
+		state.acl && h('p', { class: 'note' }, 'Device rules in PassWall 2 can override the main proxy, even when it’s off.'),
+	], 'Apply changes', async v => {
+		group.disabled = select.disabled = true;
+		try {
+			const result = await call('r2s.proxy', 'apply', { mode: v.mode, node: v.node || '' }, 35000);
+			if (result.error) throw new Error(result.error);
+			toast('Proxy settings saved');
+			if (editor.isConnected) go();
+		} finally {
+			group.disabled = false;
+			showNode(v.mode);
+		}
+	}, { class: 'proxy-form', extra: add });
+	main.replaceChildren(title,
+		h('p', { class: 'soft', role: 'status' }, h('span', { class: state.running ? 'dot on' : 'dot' }), status),
+		editor,
+		h('p', { class: 'soft' }, 'Changing modes or nodes can briefly interrupt connections. ',
+			h('a', { href: advanced + 'settings' }, 'Advanced settings')));
+}
+
 // ---- port forwarding
 
 async function portsPage() {
@@ -692,6 +753,7 @@ const PAGES = {
 	'': ['Home', overview, 2000],
 	devices: ['Devices', devicesPage, 10000],
 	network: ['Internet', networkPage],
+	proxy: ['Proxy', proxyPage],
 	ports: ['Ports', portsPage],
 	remote: ['Remote', remotePage, 3000],
 	system: ['System', systemPage],

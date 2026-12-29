@@ -14,9 +14,31 @@ Put the card in the R2S, connect the WAN port to the modem and a computer to the
 - `files/` is copied over the root filesystem. The web interface is in `files/www/ui`.
 - The router's first address is set in `files/etc/board.d/03_lan_address`.
 - The standard OpenWrt interface stays at `/cgi-bin/luci/`.
-- PassWall 2 is under Services in the standard interface. It is off until you add a node.
+- The Proxy page controls PassWall 2. It starts off on a fresh installation.
 - The router sets its clock from a few time servers that skip PassWall 2, because some nodes refuse a wrong clock. They are in `files/etc/uci-defaults/91-time-servers`.
 - PassWall 2 and its cores come from their own signed package feed. The feed address and key are in `files/etc/apk`, and the router uses the same ones for updates.
+
+## Proxy
+
+Add a node or import a subscription under **LuCI → Services → PassWall 2 → Node List** or **Node Subscribe**. Then open [Proxy](http://192.168.11.1/ui/#proxy) on the router dashboard, choose a mode and node, and click **Apply changes**.
+
+- **Global Proxy** uses the selected node for internet traffic.
+- **Bypass China** connects directly to domains in `geosite:cn` and addresses in `geoip:cn`. Other destinations use the selected node.
+- **Direct (Off)** turns off the main proxy and remembers the last node.
+
+Changing modes or nodes restarts PassWall 2. The dashboard checks that the proxy process started and tries to restore the previous settings if it failed. The running indicator does not test the remote server. Device rules in LuCI still apply.
+
+Bypass China manages its own `R2S` rule group (`r2s_cn` and `r2s_bypass`). Keep custom rules in a separate group. The dashboard uses `files/usr/libexec/rpcd/r2s.proxy` to list node labels and apply settings without sending proxy credentials to the browser.
+
+## Recovering the PassWall 2 page
+
+PassWall 2 26.12.1 can show `attempt to concatenate field 'port' (a nil value)` if a SOCKS entry has no listen port. The image patches LuCI on first boot and after sysupgrade so you can open the page and edit or remove the incomplete entry. It leaves your settings intact.
+
+On an older image, or if a package update brings the error back, run this from the project directory and reload LuCI.
+
+```sh
+ssh root@192.168.11.1 'sh -s && rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/*' < files/etc/uci-defaults/92-passwall2-socks
+```
 
 ## Flashing a downloaded image
 

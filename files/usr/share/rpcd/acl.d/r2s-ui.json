@@ -15,6 +15,7 @@
 				"luci": [ "getTimezones", "getConntrackList" ],
 				"luci-rpc": [ "getDHCPLeases", "getHostHints", "getNetworkDevices" ],
 				"network.interface": [ "dump" ],
+				"r2s.proxy": [ "status" ],
 				"session": [ "destroy" ],
 				"system": [ "board", "info" ],
 				"uci": [ "get", "changes" ]
@@ -31,6 +32,7 @@
 			},
 			"ubus": {
 				"luci": [ "setPassword" ],
+				"r2s.proxy": [ "apply" ],
 				"system": [ "reboot" ],
 				"uci": [ "add", "set", "delete", "revert", "apply", "confirm" ]
 			},

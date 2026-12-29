@@ -1,0 +1,11 @@
+#!/bin/sh
+# PassWall 2 26.12.1 builds two node lists by concatenating s.port. A SOCKS
+# entry saved without a listen port breaks LuCI before it can be edited.
+# Skip incomplete entries in the lists and keep the editable UCI sections.
+luci=/usr/lib/lua/luci
+for file in "$luci/model/cbi/passwall2/client/global.lua" "$luci/passwall2/api.lua"; do
+	[ -f "$file" ] || continue
+	sed -i '/("socks", function(s)/,/end)/s/s\.node then$/s.node and tonumber(s.port) then/' "$file" || exit 1
+done
+
+exit 0

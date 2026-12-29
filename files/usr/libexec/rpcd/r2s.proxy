@@ -1,0 +1,158 @@
+#!/usr/bin/lua
+-- rpcd executable plugin. Keep credentials and the writable UCI cursor on the router.
+if arg[1] == "list" then
+	print('{"status":{},"apply":{"mode":"", "node":""}}')
+	return
+end
+
+local json = require "luci.jsonc"
+local nixio = require "nixio"
+local fs = require "nixio.fs"
+local uci = require("uci").cursor()
+local config = "passwall2"
+local shunt, rule = "r2s_bypass", "r2s_cn"
+
+local function running()
+	local vars = fs.readfile("/tmp/etc/passwall2/var") or ""
+	local id = vars:match('ACL_acl_default_node="([%w_]+)"')
+	if id and os.execute("busybox pgrep -f '/tmp/etc/passwall2/bin/[^ ]+ .*acl_default[.]json' >/dev/null") == 0 then
+		return id
+	end
+end
+
+local function read()
+	local global
+	uci:foreach(config, "global", function(s) global = s; return false end)
+	if not global then return nil end
+	local nodes, available = {}, {}
+	for _, n in ipairs(require("luci.passwall2.api").get_valid_nodes()) do
+		if n.node_type == "normal" and n.address ~= "passwall2.github" and n.protocol ~= "_custom" then
+			nodes[#nodes + 1] = { id = n.id, name = n.remarks, protocol = n.protocol or n.type }
+			available[n.id] = n.type
+		end
+	end
+	local selected = global.node
+	local mode = "custom"
+	if selected == shunt and uci:get(config, shunt, "shunt_group") == "R2S" then
+		selected = uci:get(config, shunt, "default_node")
+		mode = "china"
+	elseif available[selected] then
+		mode = "global"
+	end
+	if global.enabled ~= "1" then mode = "off" end
+	local active = running()
+	return {
+		mode = mode, node = available[selected] and selected or "", nodes = nodes,
+		running = active ~= nil and active == global.node,
+		acl = global.acl_enable == "1", clients = global.client_proxy == "1"
+	}, global, available
+end
+
+-- Use our own rule group. Do not modify the package's rulenode or any subscription.
+local function configureChina(node, core)
+	local assets = "/usr/share/v2ray/"
+	uci:foreach(config, "global_rules", function(s) assets = s.v2ray_location_asset or assets end)
+	if not (fs.access(assets .. "/geoip.dat") and fs.access(assets .. "/geosite.dat") and fs.access("/usr/bin/geoview")) then
+		return "Update the GeoIP and GeoSite files in PassWall 2 before using Bypass China."
+	end
+	local function section(id, kind, values)
+		if uci:get(config, id) then
+			if uci:get(config, id, "r2s_managed") ~= "1" then return false end
+			assert(uci:delete(config, id))
+		end
+		assert(uci:set(config, id, kind))
+		assert(uci:set(config, id, "r2s_managed", "1"))
+		for k,v in pairs(values) do assert(uci:set(config, id, k, v)) end
+		return true
+	end
+	local ok = section(rule, "shunt_rules", {
+		remarks = "China", group = "R2S", network = "tcp,udp",
+		domain_list = "geosite:cn", ip_list = "geoip:cn"
+	}) and section(shunt, "nodes", {
+		remarks = "Bypass China", protocol = "_shunt", shunt_group = "R2S",
+		type = core == "sing-box" and "sing-box" or "Xray",
+		[rule] = "_direct", default_node = node, domainStrategy = "IPOnDemand",
+		enable_geoview_ip = "1", write_ipset_direct = "1"
+	})
+	if not ok then return "The dashboard rule name is already in use in LuCI." end
+end
+
+local function restart(expected)
+	if os.execute("/etc/init.d/passwall2 restart </dev/null >/dev/null 2>&1") ~= 0 then return false end
+	nixio.nanosleep(1)
+	return running() == expected
+end
+
+local function apply(request, status, global, available)
+	local mode, node = request.mode, request.node
+	if mode ~= "global" and mode ~= "china" and mode ~= "off" then return "Choose a proxy mode." end
+	if mode ~= "off" and not available[node] then return "Choose an available proxy node." end
+	if next(uci:changes(config) or {}) then return "Finish pending PassWall 2 changes first." end
+	if mode == "off" and status.mode == "off" and not status.running then return end
+	if mode ~= "off" and status.mode == mode and node == status.node and status.running and status.clients then return end
+
+	local target, previousShunt, previousRule
+	if mode == "china" then
+		previousShunt = uci:get_all(config, shunt)
+		previousRule = uci:get_all(config, rule)
+		local err = configureChina(node, available[node])
+		if err then return err end
+		target = shunt
+	elseif mode == "global" then
+		target = node
+	end
+
+	local id = global[".name"]
+	if target then
+		assert(uci:set(config, id, "node", target))
+		assert(uci:set(config, id, "client_proxy", "1"))
+	end
+	assert(uci:set(config, id, "enabled", target and "1" or "0"))
+	assert(uci:commit(config))
+	if restart(target) then return end
+
+	-- A failed core launch must not leave the household with a broken default route.
+	if mode == "china" then
+		local function restore(name, previous)
+			assert(uci:delete(config, name))
+			if not previous then return end
+			assert(uci:set(config, name, previous[".type"]))
+			for k,v in pairs(previous) do
+				if k:sub(1, 1) ~= "." then assert(uci:set(config, name, k, v)) end
+			end
+		end
+		restore(shunt, previousShunt)
+		restore(rule, previousRule)
+	end
+	for _,key in ipairs({"node", "client_proxy", "enabled"}) do
+		if global[key] then assert(uci:set(config, id, key, global[key]))
+		else uci:delete(config, id, key) end
+	end
+	assert(uci:commit(config))
+	if restart(global.enabled == "1" and global.node or nil) then
+		return "PassWall 2 could not start with these settings. The previous mode was restored."
+	end
+	return "PassWall 2 could not restart. Check Runtime Logs in LuCI."
+end
+
+local function handle()
+	local lock
+	if arg[2] == "apply" then
+		lock = nixio.open("/var/lock/r2s-proxy.lock", "w", 600)
+		if not lock or not lock:lock("tlock") then return { error = "Another proxy change is in progress." } end
+	elseif arg[2] ~= "status" then
+		return { error = "Unknown action." }
+	end
+	local status, global, available = read()
+	if not status then return { error = "PassWall 2 is not configured." } end
+	if lock then
+		local err = apply(json.parse(io.read("*a")) or {}, status, global, available)
+		lock:close()
+		if err then return { error = err } end
+		return { saved = true }
+	end
+	return status
+end
+
+local ok, result = pcall(handle)
+print(json.stringify(ok and result or { error = "Could not read or save PassWall 2 settings." }))
